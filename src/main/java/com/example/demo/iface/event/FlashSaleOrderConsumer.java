@@ -17,7 +17,7 @@ import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
 import com.example.demo.application.port.in.CreateOrderUseCase;
-import com.example.demo.application.shared.event.OrderCreatedOutboundEvent;
+import com.example.demo.application.contract.event.OrderCreatedOutboundEvent;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import jakarta.annotation.PreDestroy;

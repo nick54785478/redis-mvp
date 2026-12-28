@@ -111,6 +111,16 @@ class CacheStateManagerAdapter implements CacheStateManagerPort {
 	    // 透過 getAtomicLong 直接設值，這會以純數字的格式寫入 Redis
 	    redissonClient.getAtomicLong(key).set(value);
 	}
+
+	@Override
+	public Long getAtomicLong(String key) {
+		RAtomicLong atomicLong = redissonClient.getAtomicLong(key);
+		if (!atomicLong.isExists()) {
+			log.debug("讀取原子長整數略過，Key 不存在: [{}]", key);
+			return null;
+		}
+		return atomicLong.get();
+	}
 	
 	/**
      * 執行原子遞減操作，並回傳遞減後的值 (防超賣核心)

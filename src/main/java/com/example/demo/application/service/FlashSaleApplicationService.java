@@ -10,8 +10,8 @@ import com.example.demo.application.port.in.PurchaseLimitedItemUseCase;
 import com.example.demo.application.port.out.CacheStateManagerPort;
 import com.example.demo.application.port.out.DistributedLockerPort;
 import com.example.demo.application.port.out.StreamEventPublisherPort;
-import com.example.demo.application.shared.command.PublishOutboundEventCommand;
-import com.example.demo.application.shared.event.OrderCreatedOutboundEvent;
+import com.example.demo.application.contract.command.PublishOutboundEventCommand;
+import com.example.demo.application.contract.event.OrderCreatedOutboundEvent;
 import com.example.demo.infra.annotation.FlashSaleRateLimit;
 
 import lombok.RequiredArgsConstructor;

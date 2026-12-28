@@ -9,8 +9,8 @@ import org.redisson.api.stream.StreamMessageId;
 import org.springframework.stereotype.Component;
 
 import com.example.demo.application.port.out.StreamEventPublisherPort;
-import com.example.demo.application.shared.command.PublishOutboundEventCommand;
-import com.example.demo.application.shared.event.OutboundEvent;
+import com.example.demo.application.contract.command.PublishOutboundEventCommand;
+import com.example.demo.application.contract.event.OutboundEvent;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 

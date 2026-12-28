@@ -2,7 +2,7 @@ package com.example.demo.application.port.out;
 
 import java.util.UUID;
 
-import com.example.demo.application.domain.order.aggregate.Order;
+import com.example.demo.domain.order.aggregate.root.Order;
 
 /**
  * <b>[Application Outbound Port] 訂單儲存庫接口</b>

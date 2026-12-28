@@ -9,7 +9,9 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
-import com.example.demo.application.shared.exception.RateLimitExceededException;
+import com.example.demo.application.exception.RateLimitExceededException;
+import com.example.demo.domain.product.exception.ProductAlreadyExistsException;
+import com.example.demo.domain.product.exception.ProductNotFoundException;
 import com.fasterxml.jackson.annotation.JsonFormat;
 
 import lombok.extern.slf4j.Slf4j;
@@ -38,7 +40,29 @@ public class GlobalExceptionHandler {
 	}
 
 	/**
-	 * 2. 處理業務領域邏輯錯誤 (HTTP 400 Bad Request) 例如我們在 Order Aggregate 裡拋出的
+	 * 2. 處理資源不存在例外 (HTTP 404 Not Found)
+	 */
+	@ExceptionHandler(ProductNotFoundException.class)
+	public ResponseEntity<ErrorResponse> handleProductNotFoundException(ProductNotFoundException ex) {
+		log.warn("查無商品資源: {}", ex.getMessage());
+
+		ErrorResponse response = ErrorResponse.of(HttpStatus.NOT_FOUND.value(), "Not Found", ex.getMessage());
+		return ResponseEntity.status(HttpStatus.NOT_FOUND).body(response);
+	}
+
+	/**
+	 * 3. 處理資源重複衝突例外 (HTTP 409 Conflict)
+	 */
+	@ExceptionHandler(ProductAlreadyExistsException.class)
+	public ResponseEntity<ErrorResponse> handleProductAlreadyExistsException(ProductAlreadyExistsException ex) {
+		log.warn("商品資源衝突: {}", ex.getMessage());
+
+		ErrorResponse response = ErrorResponse.of(HttpStatus.CONFLICT.value(), "Conflict", ex.getMessage());
+		return ResponseEntity.status(HttpStatus.CONFLICT).body(response);
+	}
+
+	/**
+	 * 4. 處理業務領域邏輯錯誤 (HTTP 400 Bad Request) 例如我們在 Order Aggregate 裡拋出的
 	 * IllegalStateException ("只有待付款的訂單可以進行付款！")
 	 */
 	@ExceptionHandler({ IllegalStateException.class, IllegalArgumentException.class })

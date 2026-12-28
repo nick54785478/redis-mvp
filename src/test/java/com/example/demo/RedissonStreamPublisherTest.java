@@ -17,8 +17,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 
 import com.example.demo.application.port.out.StreamEventPublisherPort;
-import com.example.demo.application.shared.command.PublishOutboundEventCommand;
-import com.example.demo.application.shared.event.OutboundEvent;
+import com.example.demo.application.contract.command.PublishOutboundEventCommand;
+import com.example.demo.application.contract.event.OutboundEvent;
 import static org.junit.jupiter.api.Assertions.*;
 import lombok.extern.slf4j.Slf4j;
 

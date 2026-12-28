@@ -4,7 +4,7 @@ import java.util.UUID;
 
 import org.springframework.stereotype.Component;
 
-import com.example.demo.application.domain.order.aggregate.Order;
+import com.example.demo.domain.order.aggregate.root.Order;
 import com.example.demo.application.port.out.OrderRepositoryPort;
 import com.example.demo.infra.repository.OrderJpaRepository;
 

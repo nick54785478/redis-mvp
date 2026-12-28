@@ -1,7 +1,7 @@
 package com.example.demo.application.port.out;
 
-import com.example.demo.application.shared.command.PublishOutboundEventCommand;
-import com.example.demo.application.shared.event.OutboundEvent;
+import com.example.demo.application.contract.command.PublishOutboundEventCommand;
+import com.example.demo.application.contract.event.OutboundEvent;
 
 /**
  * <b>[Application Port] 事件串流發佈接口</b>

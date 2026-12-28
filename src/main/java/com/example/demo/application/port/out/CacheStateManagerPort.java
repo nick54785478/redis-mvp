@@ -70,6 +70,14 @@ public interface CacheStateManagerPort {
 	void initAtomicLong(String key, long value);
 
 	/**
+	 * 讀取原子長整數的當前值（動靜分離：用於查詢即時庫存）
+	 *
+	 * @param key 唯一鍵值
+	 * @return 若 Key 存在則回傳當前數值；若 Key 不存在則回傳 null（避免與數值 0 混淆）
+	 */
+	Long getAtomicLong(String key);
+
+	/**
 	 * 執行原子遞減操作，並回傳遞減後的值
 	 * 
 	 * @param key 唯一鍵值

@@ -15,7 +15,7 @@ import org.springframework.expression.spel.support.StandardEvaluationContext;
 import org.springframework.stereotype.Component;
 
 import com.example.demo.application.port.out.RateLimiterPort;
-import com.example.demo.application.shared.exception.RateLimitExceededException;
+import com.example.demo.application.exception.RateLimitExceededException;
 import com.example.demo.infra.annotation.FlashSaleRateLimit;
 
 import lombok.RequiredArgsConstructor;

@@ -3,10 +3,10 @@ package com.example.demo.application.service;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import com.example.demo.application.domain.order.aggregate.Order;
+import com.example.demo.domain.order.aggregate.root.Order;
 import com.example.demo.application.port.in.CreateOrderUseCase;
 import com.example.demo.application.port.out.OrderRepositoryPort;
-import com.example.demo.application.shared.event.OrderCreatedOutboundEvent;
+import com.example.demo.application.contract.event.OrderCreatedOutboundEvent;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
