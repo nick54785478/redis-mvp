@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 import com.example.demo.application.exception.RateLimitExceededException;
+import com.example.demo.domain.order.exception.OrderNotFoundException;
 import com.example.demo.domain.product.exception.ProductAlreadyExistsException;
 import com.example.demo.domain.product.exception.ProductNotFoundException;
 import com.fasterxml.jackson.annotation.JsonFormat;
@@ -42,9 +43,9 @@ public class GlobalExceptionHandler {
 	/**
 	 * 2. 處理資源不存在例外 (HTTP 404 Not Found)
 	 */
-	@ExceptionHandler(ProductNotFoundException.class)
-	public ResponseEntity<ErrorResponse> handleProductNotFoundException(ProductNotFoundException ex) {
-		log.warn("查無商品資源: {}", ex.getMessage());
+	@ExceptionHandler({ ProductNotFoundException.class, OrderNotFoundException.class })
+	public ResponseEntity<ErrorResponse> handleResourceNotFoundException(RuntimeException ex) {
+		log.warn("查無領域資源: {}", ex.getMessage());
 
 		ErrorResponse response = ErrorResponse.of(HttpStatus.NOT_FOUND.value(), "Not Found", ex.getMessage());
 		return ResponseEntity.status(HttpStatus.NOT_FOUND).body(response);

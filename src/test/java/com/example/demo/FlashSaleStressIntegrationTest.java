@@ -25,7 +25,7 @@ import com.example.demo.application.contract.query.GetProductQuery;
 import com.example.demo.application.port.in.CreateProductUseCase;
 import com.example.demo.application.port.in.GetProductUseCase;
 import com.example.demo.application.port.in.PurchaseLimitedItemUseCase;
-import com.example.demo.infra.repository.OrderJpaRepository;
+import com.example.demo.infra.persistence.order.repository.OrderJpaRepository;
 
 import lombok.extern.slf4j.Slf4j;
 

@@ -364,6 +364,8 @@ chmod +x doc/testing/scripts/run-flash-sale-tests.sh
 
 ## 6. 10,000 人搶 100 件極限壓力測試（Stress Testing）
 
+> 完整壓測規格、瓶頸分析、驗收指標與實測 Baseline 請參閱獨立專題文件：[stress-testing-10k-flash-sale.md](stress-testing-10k-flash-sale.md)。
+
 針對大型電商萬人搶購情境，提供兩套獨立壓測方案（預設不納入日常 `mvnw test` 避免拖慢建置）：
 
 ### 6.1 PowerShell 真實 HTTP 壓測腳本

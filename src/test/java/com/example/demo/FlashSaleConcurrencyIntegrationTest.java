@@ -18,7 +18,7 @@ import org.springframework.test.web.servlet.MvcResult;
 
 import com.example.demo.application.port.out.CacheStateManagerPort;
 import com.example.demo.iface.dto.PurchaseRequest;
-import com.example.demo.infra.repository.OrderJpaRepository;
+import com.example.demo.infra.persistence.order.repository.OrderJpaRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import lombok.extern.slf4j.Slf4j;
