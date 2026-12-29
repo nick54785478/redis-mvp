@@ -1,142 +1,126 @@
-# Redis 實作 MVP 範例：Flash Sale System（高併發秒殺、動靜分離與可靠事件串流系統）
+# Flash Sale System（高併發秒殺與快取防護模組 — Redis MVP）
 
-本專案是以 **Spring Boot 4.1 + Java 21 + Redisson 4.3 + MySQL 8** 建構的 Redis 實務參考模組，完整示範高併發系統的**寫入側削峰防超賣（Write-Behind）**、**讀取側旁路緩存與動靜分離（Cache-Aside）**，以及 **Redis Stream 三層 PEL 補償重試與死信佇列（DLQ）**。
+> **快速閱讀導覽**：本文件分為兩大部分，請依你的角色直接跳轉：
+> - **專案經理 / 產品 / 非技術夥伴** → 請看 [第一部分：專案概覽與商業價值（非技術視角）](#第一部分專案概覽與商業價值非技術視角)
+> - **工程師 / 架構師 / QA** → 請看 [第二部分：技術架構、快速啟動與文件索引（技術視角）](#第二部分技術架構快速啟動與文件索引技術視角)
+> - **直接找特定文件或腳本** → 請看 [完整文件索引中心](#完整文件索引中心)
 
 ---
 
-## 1. 後端架構（Pure Java DDD & 六角型架構）
+# 第一部分：專案概覽與商業價值（非技術視角）
 
-本專案嚴格遵循 **Domain-Driven Design（純 Java 領域層，零 Spring / JPA / Lombok 依賴）**、**Clean / Hexagonal Architecture（Ports & Adapters）** 與 **CQRS** 讀寫分離：
+## 這個專案在做什麼？
+本專案是一套專為**大型促銷／限量搶購活動**（如雙 11 秒殺、限量聯名商品開賣）打造的後端核心防護模組。當活動開跑瞬間湧入上萬名消費者同時搶購少數商品時，系統能確保**網站不當機、庫存不超賣、黃牛刷不到重複訂單、訂單不漏單**。
+
+## 解決了哪 4 大電商營運痛點？
+
+| 常見營運事故 | 如果沒有防護會怎樣？ | 本系統的解決方式與保障 |
+| :--- | :--- | :--- |
+| **1. 黃牛外掛狂點搶貨** | 單一機器人帳號 1 秒送出幾十筆請求，包辦庫存或重複下單 | **流量限速 + 單人鎖定 + 24 小時限購**：同帳號每秒最多 1 次請求，且搶到後無法重複下單，超速直接攔截 |
+| **2. 限量商品賣超（超賣）** | 只有 100 件商品卻賣出 120 張單，面臨客訴與賠款風險 | **記憶體精準扣減**：所有庫存扣減在高速記憶體內排隊逐筆扣除，保證賣出數量絕不超過設定庫存 |
+| **3. 開賣瞬間資料庫崩潰** | 上萬人同時寫入訂單把資料庫拖垮，連帶拖累全站服務 | **先搶名額、後台平穩建單（削峰填谷）**：前台毫秒級通知搶購結果，後台依資料庫承受速度平穩寫入訂單 |
+| **4. 活動前狂刷商品頁卡頓** | 幾萬人不斷重整看商品資訊，把資料庫查到當機 | **商品資訊高速快取 + 動靜分離**：商品介紹與即時剩餘數量分開存放，狂刷頁面與狂扣庫存互不干擾 |
+
+## 一分鐘看懂搶購體驗與故障自癒
+1. **看商品頁**：商品文案從高速快取秒開，剩餘庫存即時顯示；賣完時安全顯示「已售完（0 件）」。
+2. **按下搶購**：先擋外掛連點 → 確認沒買過 → 精準扣減 1 件名額 → 立刻回應「搶購成功！系統處理中」。
+3. **後台建立訂單**：背景專職人員將成功名額寫入正式資料庫（MySQL），並保證同一筆搶購絕不重複建單。
+4. **伺服器意外當機也不掉單**：若某台伺服器寫到一半斷電，重啟會自動接回沒做完的單；若機器永久故障，其他存活伺服器會在 30 秒後主動接手補建；若遇到損毀異常資料，重試 3 次失敗後會自動送進「異常專屬區」並發告警通知維運人員，絕不卡死正常訂單。
+
+## 已驗證的實測成果（里程碑摘要）
+- **10,000 人搶 100 件極限壓測通過**：不到 **12 秒**消化 10,000 筆真實請求（**868 req/s**），**精準 100 人成功、9,900 人提示已售完、0 超賣、0 系統錯誤**，MySQL 正式落庫精準 100 筆（詳見 [2026-12-29 實測報告](doc/testing/report/2026-12-29-test-report.md)）。
+- **核心可靠性 Backlog 全部交付**：啟動恢復、跨機器接手補單與異常死信告警已全數完成（詳見 [專案待辦清單 Backlog](doc/backlog.md)）。
+
+---
+
+# 第二部分：技術架構、快速啟動與文件索引（技術視角）
+
+## 技術棧與架構分層
+- **核心技術**：Java 21（執行於 JDK 22）、Spring Boot 4.1.0、Redisson 4.3.0、Spring Data JPA / Hibernate 7.4、MySQL 8
+- **架構風格**：**Pure Java DDD**（`domain/` 零 Spring / JPA / Lombok 依賴，依 Aggregate 垂直切片）+ **Hexagonal Architecture（Ports & Adapters）** + **CQRS**
 
 ```text
 com.example.demo
-├── domain                          # Pure Java 領域層（依 Aggregate 垂直切片）
-│   ├── order                       # aggregate/{root,vo}, event, exception
-│   └── product                     # aggregate/{root,vo}, event, exception
-├── application                     # 應用層（CQRS UseCase 編排）
-│   ├── contract/{command,query,dto,event}
-│   ├── exception                   # RateLimitExceededException
-│   ├── port/{in,out}               # Inbound UseCases & Outbound Ports
-│   ├── assembler                   # ProductDtoAssembler
-│   └── service                     # FlashSale / Order / Product Command & Query Services
-├── infra                           # 基礎設施層（Outbound Adapters）
-│   ├── persistence/{order,product}/{entity,repository}
-│   ├── adapter                     # Cache / Lock / RateLimiter / Stream / Repository Adapters
-│   └── annotation                  # @FlashSaleRateLimit
-├── iface                           # 表現層（Inbound Adapters）
-│   ├── rest                        # FlashSaleController, ProductController
-│   ├── resource/{in,out}           # Pure Data Carrier Request/Response Resources
-│   ├── assembler                   # ProductResourceAssembler
-│   ├── aspect                      # RateLimitAspect (SpEL 動態限流)
-│   ├── event                       # FlashSaleOrderConsumer (三層補償 + DLQ)
-│   └── exception                   # GlobalExceptionHandler (400 / 404 / 409 / 429 / 500)
-└── config                          # 全局組裝配置（Jackson、OrderStreamProperties、DemoDataInitializer）
+├── domain                          # Pure Java 領域層（order / product 垂直切片）
+├── application                     # CQRS 應用層（contract / exception / port / assembler / service）
+├── infra                           # 基礎設施層（persistence/{order,product} / adapter / annotation）
+├── iface                           # 表現層（rest / resource / assembler / aspect / event / exception）
+└── config                          # 全局配置（Jackson、OrderStreamProperties、DemoDataInitializer）
 ```
 
-### 核心 Redis Ports & Adapters
+### 核心組件與讀寫雙側模式
+- **Redis Outbound Ports**：`CacheStateManagerPort`（`RBucket` / `RList` / `RAtomicLong`）、`DistributedLockerPort`（固定租約 + Watchdog 自動續期）、`RateLimiterPort`（Token Bucket + `@FlashSaleRateLimit` SpEL AOP）、`StreamEventPublisherPort`（`XADD` + `MAXLEN ~`）
+- **寫入側（Write-Behind + 三層可靠消費）**：`FlashSaleApplicationService`（限流 → 鎖 → 防重 → `DECR` → Stream）+ `FlashSaleOrderConsumer`（常駐長輪詢 Worker `order-stream-consumer` + 異常補償排程 `order-stream-recovery` + 死信佇列 `stream:dlq:orders`）+ `OrderApplicationService`（`sourceEventId` 雙重冪等）
+- **讀取側（Cache-Aside + 動靜分離）**：`ProductQueryService`（`cache:product:detail:{id}` + DCL 防擊穿 + 空值哨兵防穿透 + `600~780s` TTL Jitter 防雪崩；動態庫存獨立讀取 `inventory:{id}` 並將負數正規化為 `0`）+ `ProductCommandService`（`afterCommit` 淘汰快取與顯式預熱）
 
-| Outbound Port | Adapter 實作 | 核心能力 |
-| :--- | :--- | :--- |
-| **CacheStateManagerPort** | `CacheStateManagerAdapter` | 隔離底層快取實作，提供 `RBucket`、`RList`、`RAtomicLong`（`initAtomicLong` / `getAtomicLong` / `decrement`） |
-| **DistributedLockerPort** | `DistributedLockerAdapter` | 基於 Redisson `RLock`，支援固定租約鎖與 **Watchdog 自動續期**長任務鎖 |
-| **RateLimiterPort** | `RateLimiterAdapter` | 基於 `RRateLimiter`（Token Bucket），搭配 `@FlashSaleRateLimit` + SpEL 實作宣告式限流 |
-| **StreamEventPublisherPort** | `RedissonStreamPublisherAdapter` | 發佈領域事件至 Redis Stream（支援 `MAXLEN ~` 近似修剪防止記憶體溢位） |
+## REST API 端點速查
 
----
-
-## 2. 讀寫雙側核心防護機制
-
-### 寫入側：秒殺搶購四層防護 + Stream 三層可靠消費
-1. **宣告式 AOP 限流（Fast Fail）**：透過 `@FlashSaleRateLimit` + SpEL 針對 `userId` 限流（預設 1 次 / 秒），過載直接攔截回傳 `HTTP 429`。
-2. **分散式鎖防連點 + 24 小時防重**：鎖定 `lock:purchase:{userId}` 並檢查 `user:purchased:{productId}:{userId}`，防止黃牛外掛連點重複下單。
-3. **原子遞減防超賣**：直接透過 Redis `RAtomicLong.decrementAndGet()` 執行單執行緒原子扣減，杜絕高併發超賣。
-4. **Redis Stream 非同步削峰落庫 + 三層補償與死信（DLQ）**：
-   - **第一層（啟動恢復 `0-0`）**：採固定可預測 `consumerName`，重啟時先掃描並恢復自身未 ACK 的 PEL 訊息。
-   - **第二層（跨實例逾時搶佔）**：背景排程定期透過 `XPENDING` + `XCLAIM` 搶佔故障實例逾時訊息，搭配 `OrderApplicationService`（`sourceEventId` 資料庫 `UNIQUE` 索引）實現冪等落庫。
-   - **第三層（死信佇列 DLQ）**：超過 `max-retries` 上限之毒藥訊息自動轉發至 `stream:dlq:orders` 並 `XACK` 清除原 PEL。
-
-### 讀取側：Product 旁路緩存（Cache-Aside）與動靜分離
-- **動靜分離**：商品靜態主檔存放於 `cache:product:detail:{productId}`；高頻變動的即時庫存獨立存放於 `inventory:{productId}`。秒殺扣減絕不淘汰靜態快取，更新靜態文案也絕不覆寫進行中庫存，且負數庫存查詢自動安全歸零。
-- **防快取擊穿（DCL）**：熱點快取過期瞬間透過 `DistributedLockerPort` 雙重檢查鎖僅放行 1 個執行緒回源 MySQL。
-- **防快取穿透（空值哨兵）**：查無商品時寫入 60 秒 TTL 的 `ProductCacheSnapshot(missing = true)` 哨兵；建立同 ID 商品時於 `afterCommit` 主動清除。
-- **防快取雪崩（TTL Jitter）**：有效商品快取採用 `600s + random(0~180s)` 隨機過期時間。
-
----
-
-## 3. REST API 一覽
-
-| Method | Endpoint | 說明 |
+| Method | Endpoint | 用途 |
 | :---: | :--- | :--- |
-| `POST` | `/api/v1/flash-sales/purchase` | 發起限量商品秒殺搶購 |
-| `POST` | `/api/v1/products` | 建立商品主檔、清除空值哨兵並自動預熱 Redis 初始庫存 |
-| `GET` | `/api/v1/products/{productId}` | 動靜組裝查詢商品詳情（靜態 Cache-Aside + 即時庫存） |
-| `PUT` | `/api/v1/products/{productId}` | 更新靜態商品資訊（`afterCommit` 僅淘汰靜態快取） |
+| `POST` | `/api/v1/flash-sales/purchase` | 發起秒殺搶購 |
+| `POST` | `/api/v1/products` | 建立商品並自動預熱 Redis 初始庫存（同時清除空值哨兵） |
+| `GET` | `/api/v1/products/{productId}` | 動靜組裝查詢商品詳情與即時剩餘庫存 |
+| `PUT` | `/api/v1/products/{productId}` | 更新商品靜態資訊（`afterCommit` 僅刪靜態快取，不動即時庫存） |
 | `GET` | `/api/v1/products/{productId}/stock` | 動靜分離純動態即時庫存查詢 |
-| `POST` | `/api/v1/products/{productId}/stock/warmup` | 顯式預熱／補貨重置 Redis 即時庫存 |
+| `POST` | `/api/v1/products/{productId}/stock/warmup` | 顯式預熱或補貨重置 Redis 即時庫存 |
 
----
+## 快速啟動與常用測試指令
 
-## 4. 快速啟動
+### 1. 環境前置
+- **Redis**：`localhost:6379`（密碼 `0935`）
+- **MySQL 8**：`localhost:3306`（帳號／密碼：`root` / `root`，啟動自動建庫 `redis_flash_sale`；測試自動使用隔離庫 `redis_flash_sale_test`）
 
-### 前置服務
-- **Redis**：`localhost:6379`（預設密碼 `0935`）
-- **MySQL 8**：`localhost:3306`（帳號／密碼：`root` / `root`，啟動自動建立 `redis_flash_sale`；測試環境自動隔離使用 `redis_flash_sale_test`）
-
-### 啟動應用
+### 2. 啟動應用
 ```powershell
 .\mvnw.cmd spring-boot:run
 ```
-啟動後 `DemoDataInitializer`（由 `app.seed.enabled=true` 控制）會自動於 MySQL 建立並於 Redis 預熱 3 筆示範商品：
-- `PROD-APPLE-WATCH`（初始庫存 `100`）
-- `PROD-FLASH-LIMITED`（初始庫存 `10`）
-- `PROD-SOLD-OUT`（初始庫存 `0`）
+> 啟動後 `DemoDataInitializer`（`app.seed.enabled=true`）會自動預載並預熱 3 筆示範商品：`PROD-APPLE-WATCH`（庫存 100）、`PROD-FLASH-LIMITED`（庫存 10）、`PROD-SOLD-OUT`（庫存 0）。
 
----
-
-## 5. 測試體系與 10,000 搶 100 壓測基準
-
-### JUnit 測試套件
-- **純領域／邏輯單元測試（免外部依賴）**：`OrderDomainTest`、`ProductDomainTest`、`FlashSaleOrderConsumerRecoveryUnitTest`
-- **Redis / MySQL 整合測試**：`CacheStateManagerTest`、`TokenBucketRateLimiterTest`、`DistributedLockerTest`、`RedissonStreamPublisherTest`、`ProductCacheAsideIntegrationTest`、`FlashSaleConcurrencyIntegrationTest`、`FlashSaleOrderConsumerRecoveryIntegrationTest`
-- **萬人秒殺極限壓測（`@Tag("stress")`，日常 `mvn test` 預設排除）**：`FlashSaleStressIntegrationTest`
-
-### 10,000 人搶 100 件實測基準（併發度 = 200，0 超賣 / 0 異常）
-
-| 壓測模式 | 總請求 | 成功 / 售完 | 吞吐量（TPS） | 延遲（Avg / P50 / P95 / P99） | MySQL 落庫 |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| **JUnit Virtual Threads** | `10,000` | `100` / `9,900` | **`930.5 req/s`** | `141.6 / 138 / 299 / 383 ms` | 精準 `100` 筆 |
-| **PowerShell 真實 HTTP** | `10,000` | `100` / `9,900` | **`868.2 req/s`** | `228.1 / 225 / 351 / 426 ms` | 精準 `100` 筆 |
-
-### 常用測試指令
+### 3. 執行測試與壓測
 ```powershell
-# 純單元測試（不需 MySQL / Redis）
+# 純單元測試（免 MySQL / Redis，約 5 秒完成）
 .\mvnw.cmd test "-Dtest=OrderDomainTest,ProductDomainTest,FlashSaleOrderConsumerRecoveryUnitTest"
 
-# 日常整合測試（自動排除 @Tag("stress")）
+# 日常完整整合測試（自動排除 @Tag("stress")）
 .\mvnw.cmd test
 
-# 執行 10,000 搶 100 JUnit Virtual Threads 壓測
+# 10,000 搶 100 極限壓測 — JUnit Virtual Threads（含 MySQL 落庫 100 筆自動斷言）
 .\mvnw.cmd test -Pstress "-Dtest=FlashSaleStressIntegrationTest"
 
-# 執行 PowerShell 自動化測試與 HTTP 壓測腳本
-.\doc\testing\scripts\run-flash-sale-tests.ps1
-.\doc\testing\scripts\run-product-cache-aside-tests.ps1
-.\doc\testing\scripts\run-stream-recovery-dlq-tests.ps1 -Mode unit
+# 10,000 搶 100 極限壓測 — PowerShell 真實 HTTP（需先啟動應用）
 .\doc\testing\scripts\stress-test-10k-flash-sale.ps1
 ```
 
 ---
 
-## 6. 專案文件導覽
+## 完整文件索引中心
 
-- **知識筆記**：
-  - [旁路緩存模式（Cache-Aside Pattern）](doc/knowledge/cache-aside-pattern.md)
-  - [Redis Stream 事件發佈、PEL 與重試機制](doc/knowledge/redis-stream-event-publishing.md)
-- **設計文件**：
-  - [Product 動靜分離與旁路緩存設計](doc/design/product-cache-aside-design.md)
-  - [Redis Stream 三層可靠消費、PEL 補償與 DLQ 設計](doc/design/redis-stream-recovery-dlq-design.md)
-- **測試文件與實測報告**：
-  - [測試文件總覽索引（含高併發壓測、限流、快取防護、動靜分離、Stream 補償專題）](doc/testing/README.md)
-  - [2026-12-29 綜合測試與 10,000 搶 100 壓測報告](doc/testing/report/2026-12-29-test-report.md)
-- **待辦清單**：
-  - [Backlog 演進紀錄](doc/backlog.md)
+### 1. 系統設計文件（`doc/design/`）
+| 文件 | 說明 |
+| :--- | :--- |
+| [秒殺搶購與非同步建單全鏈路設計](doc/design/flash-sale-order-flow-design.md) | 同步熱路徑 vs 非同步削峰路徑雙流程圖、端到端時序圖、Order 狀態機與異常處理矩陣 |
+| [Product 動靜分離與旁路緩存設計](doc/design/product-cache-aside-design.md) | 動靜分離四大鐵律、Cache-Aside + DCL + 空值哨兵 + TTL Jitter 與 API 契約 |
+| [Redis Stream 三層補償與 DLQ 設計](doc/design/redis-stream-recovery-dlq-design.md) | PEL 概念、三種故障劇本、BL-01/02/03 補償時序圖、死信欄位規格與優雅停機 |
+
+### 2. 核心知識筆記（`doc/knowledge/`）
+| 文件 | 說明 |
+| :--- | :--- |
+| [旁路緩存模式（Cache-Aside Pattern）](doc/knowledge/cache-aside-pattern.md) | 讀寫順序辨析、與 Write-Behind 對照、穿透／擊穿／雪崩解法與適用場景 |
+| [Redis Stream 事件發佈與消費機制](doc/knowledge/redis-stream-event-publishing.md) | Pull vs Push 歸屬、三環節訊息丟失風險拆解、PEL 重試與 Kafka/RabbitMQ 選型對照 |
+
+### 3. 測試規劃、腳本與實測報告（`doc/testing/`）
+| 類別 | 文件 / 腳本 | 說明 |
+| :--- | :--- | :--- |
+| **總覽索引** | [doc/testing/README.md](doc/testing/README.md) | 全站測試文件、JUnit 測試類別與快速執行指令入口 |
+| **高併發壓測** | [stress-testing-10k-flash-sale.md](doc/testing/stress-testing-10k-flash-sale.md) | 10,000 搶 100 壓測規格、Baseline 數據與調校方向（對應 [stress-test-10k-flash-sale.ps1](doc/testing/scripts/stress-test-10k-flash-sale.ps1)） |
+| **專題測試** | [rate-limit-and-anti-duplicate-test-plan.md](doc/testing/rate-limit-and-anti-duplicate-test-plan.md) | AOP 令牌桶限流（429）、防連點、24h 防重與 Watchdog 長任務續期 |
+| **專題測試** | [cache-protection-test-plan.md](doc/testing/cache-protection-test-plan.md) | 快取防擊穿（50 併發 DCL）、防穿透（空值哨兵）、防雪崩（隨機 TTL） |
+| **專題測試** | [static-dynamic-separation-test-plan.md](doc/testing/static-dynamic-separation-test-plan.md) | 秒殺扣減不失效靜態快取、更新不干擾即時庫存、負數歸零與顯式預熱 |
+| **專題測試** | [async-stream-order-persistence-test-plan.md](doc/testing/async-stream-order-persistence-test-plan.md) | Redis Stream 削峰落庫、手動 `XACK` 與消費冪等驗證 |
+| **專題測試** | [redis-stream-recovery-dlq-test-plan.md](doc/testing/redis-stream-recovery-dlq-test-plan.md) | 三層補償與 DLQ 測試（對應 [run-stream-recovery-dlq-tests.ps1](doc/testing/scripts/run-stream-recovery-dlq-tests.ps1) / [.sh](doc/testing/scripts/run-stream-recovery-dlq-tests.sh)） |
+| **API 規格** | [flash-sale-api-test-plan.md](doc/testing/flash-sale-api-test-plan.md) / [product-cache-aside-api-test-plan.md](doc/testing/product-cache-aside-api-test-plan.md) | Controller 完整 Request/Response 規格（對應 [run-flash-sale-tests.ps1](doc/testing/scripts/run-flash-sale-tests.ps1) / [run-product-cache-aside-tests.ps1](doc/testing/scripts/run-product-cache-aside-tests.ps1)） |
+| **實測報告** | [2026-12-29-test-report.md](doc/testing/report/2026-12-29-test-report.md) | 全功能與 10,000 搶 100 雙模式實測數據報告 |
+
+### 4. 專案演進與規範
+- [專案待辦清單（Backlog）](doc/backlog.md)：工程強化項目追蹤（BL-01 ~ BL-03 已完成）
+- [工作區開發規範（AGENTS.md）](.agnents/AGENTS.md)：DDD、六角架構、10 大命名與 BDD 測試規範
